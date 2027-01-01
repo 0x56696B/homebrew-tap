@@ -5,7 +5,8 @@ Changes nothing when the formula already names that release's sdist URL and SHA-
 Otherwise it pins every resource to the newest PyPI release that satisfies the
 sdists' requirements on the formula's Python: sdists for runtime dependencies and
 pure wheels for build-only tools, listed in build order so the formula installs
-without build isolation and without network access.
+without build isolation and without network access. The libgit2 dependency is the
+Homebrew formula with the libgit2 minor that the pinned pygit2 compiles against.
 
 Needs `packaging`. GITHUB_TOKEN, when set, authenticates the GitHub API call.
 """
@@ -19,6 +20,7 @@ import re
 import sys
 import tarfile
 import tomllib
+import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
 from graphlib import TopologicalSorter
@@ -60,7 +62,7 @@ class GitWt < Formula
   sha256 "$sha256"
   license "GPL-3.0-only"
 
-  depends_on "libgit2"
+  depends_on "$libgit2"
   depends_on "python@$python"
 
   uses_from_macos "libffi"
@@ -69,6 +71,8 @@ $resources
   deny_network_access!
 
   def install
+    # pygit2 compiles against one libgit2 minor; versioned libgit2 formulae are keg-only.
+    ENV["LIBGIT2"] = formula_opt_prefix("$libgit2")
     venv = virtualenv_create(libexec, "python$python")
     # Resources are listed in build order. Without build isolation pip builds
     # every package from these checksummed files, never from the network.
@@ -136,12 +140,39 @@ def release_sdist() -> tuple[str, str, str, bytes]:
     return version, url, sha256, data
 
 
-def pyproject(sdist: bytes) -> dict:
+def sdist_text(sdist: bytes, path: str) -> str | None:
+    """The text of path inside the sdist's top-level directory."""
     with tarfile.open(fileobj=io.BytesIO(sdist)) as archive:
         for member in archive:
-            if member.name.count("/") == 1 and member.name.endswith("/pyproject.toml"):
-                return tomllib.loads(archive.extractfile(member).read().decode())
-    return {}
+            if member.name.partition("/")[2] == path:
+                return archive.extractfile(member).read().decode()
+    return None
+
+
+def pyproject(sdist: bytes) -> dict:
+    return tomllib.loads(sdist_text(sdist, "pyproject.toml") or "")
+
+
+def libgit2_formula(pygit2: bytes) -> str:
+    """The Homebrew formula with the libgit2 minor that this pygit2 compiles against."""
+    guard = re.search(
+        r"compatible libgit2 version \((\d+\.\d+)\.x\)",
+        sdist_text(pygit2, "src/types.h") or "",
+    )
+    if not guard:
+        sys.exit("pygit2 src/types.h no longer names its libgit2 version")
+    minor = guard[1]
+    # Prefer the versioned formula: it stays on this minor when libgit2 moves on.
+    for formula in (f"libgit2@{minor}", "libgit2"):
+        try:
+            info = fetch(f"https://formulae.brew.sh/api/formula/{formula}.json")
+        except urllib.error.HTTPError as error:
+            if error.code != 404:
+                raise
+            continue
+        if json.loads(info)["versions"]["stable"].startswith(f"{minor}."):
+            return formula
+    sys.exit(f"Homebrew has no libgit2 {minor} formula for pygit2")
 
 
 def build_requires(project: dict) -> list[str]:
@@ -263,14 +294,14 @@ def main() -> None:
     runtime = resolve(
         applicable(project["project"]["dependencies"]), wheel=False, installed={}
     )
+    sdists = {name: download(p.url, p.sha256) for name, p in runtime.items()}
     build_roots = applicable(build_requires(project))
-    for package in runtime.values():
-        requirements = applicable(
-            build_requires(pyproject(download(package.url, package.sha256)))
-        )
+    for name, package in runtime.items():
+        requirements = applicable(build_requires(pyproject(sdists[name])))
         package.requires |= {canonicalize_name(r.name) for r in requirements}
         build_roots += requirements
     build = resolve(build_roots, wheel=True, installed=runtime)
+    libgit2 = libgit2_formula(sdists["pygit2"])
 
     packages = runtime | build
     # Dependencies and build backends first: without build isolation pip needs them present.
@@ -285,11 +316,12 @@ def main() -> None:
             repository=REPOSITORY,
             url=url,
             sha256=sha256,
+            libgit2=libgit2,
             python=PYTHON,
             resources=resources,
         )
     )
-    print(f"{FORMULA.name} now names git-wt {version} with:")
+    print(f"{FORMULA.name} now names git-wt {version} on {libgit2} with:")
     for name, package in sorted(packages.items()):
         print(
             f"  {name} {package.version} ({'sdist' if name in runtime else 'build wheel'})"

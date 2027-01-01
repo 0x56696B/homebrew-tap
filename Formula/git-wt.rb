@@ -8,7 +8,7 @@ class GitWt < Formula
   sha256 "fd72b51fc332f77285d68686b041894c260bfd70ae8e9f97ed8859e611d983a9"
   license "GPL-3.0-only"
 
-  depends_on "libgit2"
+  depends_on "libgit2@1.9"
   depends_on "python@3.13"
 
   uses_from_macos "libffi"
@@ -111,6 +111,8 @@ class GitWt < Formula
   deny_network_access!
 
   def install
+    # pygit2 compiles against one libgit2 minor; versioned libgit2 formulae are keg-only.
+    ENV["LIBGIT2"] = formula_opt_prefix("libgit2@1.9")
     venv = virtualenv_create(libexec, "python3.13")
     # Resources are listed in build order. Without build isolation pip builds
     # every package from these checksummed files, never from the network.
