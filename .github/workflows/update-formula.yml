@@ -1,0 +1,45 @@
+name: Update formula
+
+on:
+  schedule:
+    - cron: "23 */6 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: update-formula
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  update:
+    name: Update Formula/git-wt.rb
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+
+      - run: pip install --quiet packaging
+
+      - id: generate
+        run: python .github/scripts/update_formula.py
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+
+      - name: Commit the formula when it changed
+        env:
+          VERSION: ${{ steps.generate.outputs.version }}
+        run: |
+          git add Formula/git-wt.rb
+          if git diff --cached --quiet; then
+            echo "Formula is current; nothing to commit."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "chore(git-wt): update formula to v$VERSION"
+          git push
