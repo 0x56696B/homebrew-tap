@@ -4,8 +4,8 @@ class GitWt < Formula
 
   desc "Git worktree manager for bare repos with one directory per branch"
   homepage "https://github.com/0x56696B/git-wt"
-  url "https://github.com/0x56696B/git-wt/releases/download/v1.0.3/git_wt-1.0.3.tar.gz"
-  sha256 "b031cdcc89c35553c05a66cdf467f017a54afa68c8228878b7d21b18c190eec0"
+  url "https://github.com/0x56696B/git-wt/releases/download/v1.1.0/git_wt-1.1.0.tar.gz"
+  sha256 "fd72b51fc332f77285d68686b041894c260bfd70ae8e9f97ed8859e611d983a9"
   license "GPL-3.0-only"
 
   depends_on "libgit2"
